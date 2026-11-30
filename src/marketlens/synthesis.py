@@ -78,7 +78,7 @@ def research_gaps(request, claims):
     return gaps
 
 
-def synthesize(request, claims, gaps, model=None, evidence=()):
+def synthesize(request, claims, gaps, model=None, evidence=(), on_event=None):
     """Generate brief-specific comparisons and review their full cited context.
 
     Failed generation or assessment leaves a clearly labeled evidence summary.
@@ -102,6 +102,8 @@ def synthesize(request, claims, gaps, model=None, evidence=()):
             selected = [items[index] for index in range(2) for items in grouped if len(items) > index][:4]
             if len({c.company for c in selected}) < 2:
                 continue
+            if on_event is not None:
+                on_event({"criterion": axis, "phase": "generate"})
             aliases = {f"F{i + 1}": c for i, c in enumerate(selected)}
             facts = [{"id": key, "company": c.company, "text": c.text}
                      for key, c in aliases.items()]
@@ -134,6 +136,8 @@ def synthesize(request, claims, gaps, model=None, evidence=()):
             eids = {eid for key in draft.claim_ids for eid in aliases[key].evidence_ids}
             contexts = list({e.id: {"id": e.id, "company": e.company, "text": e.text}
                              for e in evidence if e.id in eids}.values())
+            if on_event is not None:
+                on_event({"criterion": axis, "phase": "review"})
             try:
                 assessment = ComparisonAssessment.model_validate(model.structured(
                     "Check every assertion in this comparison against the supplied facts and their contexts. "

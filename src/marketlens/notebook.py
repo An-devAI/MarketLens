@@ -90,7 +90,10 @@ if mode == 'resynthesis':
     model = QwenModel(settings.model, revision=settings.model_revision)
     gaps = research_gaps(request, original.claims)
     print('Synthesizing each criterion', flush=True)
-    result = synthesize(request, original.claims, gaps, model, original.evidence)
+    def synthesis_progress(event):
+        print(event['criterion'], event['phase'], flush=True)
+    result = synthesize(request, original.claims, gaps, model, original.evidence,
+                        on_event=synthesis_progress)
     bundle = original.model_copy(update={'synthesis': result, 'gaps': gaps})
     bundle.manifest = dict(original.manifest, synthesis_version=RESEARCH_VERSION,
                            synthesis_input_tokens=model.input_tokens, synthesis_output_tokens=model.output_tokens)

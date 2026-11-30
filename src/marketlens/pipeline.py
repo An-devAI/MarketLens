@@ -272,7 +272,8 @@ def run_research(request, settings=None, output="outputs/latest", search=None, m
     def synthesis_node(state):
         nonlocal synthesis
         emit('synthesis')
-        synthesis = synthesize(request, claims, gaps, model, evidence)
+        synthesis = synthesize(request, claims, gaps, model, evidence,
+                               on_event=lambda event: emit("synthesis", **event))
         traces.append({"node": "synthesis", "comparisons": len(synthesis.comparisons),
                        "assessments": synthesis.assessments})
         save(state["round"])
