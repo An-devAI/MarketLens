@@ -42,6 +42,8 @@ def main():
     review = sub.add_parser("review", help="Export frozen private human-review scaffold")
     review.add_argument("reports", nargs="+", type=Path)
     review.add_argument("--output", type=Path, default=Path("outputs/review"))
+    review.add_argument("--dev-count", type=int, default=20)
+    review.add_argument("--test-count", type=int, default=30)
     review_metrics = sub.add_parser("review-metrics", help="Measure completed human judgments")
     review_metrics.add_argument("review", type=Path)
     args = parser.parse_args()
@@ -53,7 +55,7 @@ def main():
             settings = settings.model_copy(update={"refresh_sources": True})
     if args.command == "review":
         from .review import export_review
-        export_review(args.reports, args.output)
+        export_review(args.reports, args.output, dev_count=args.dev_count, test_count=args.test_count)
         print(str(args.output))
     elif args.command == "review-metrics":
         from .review import evaluate_review, load_review

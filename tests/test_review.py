@@ -39,6 +39,15 @@ class ReviewTests(unittest.TestCase):
         self.reports = [fixture('A'), fixture('B')]
         self.review = build_review(self.reports)
 
+    def test_custom_sample_never_pads_or_duplicates_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = export_review([fixture('X', count=15), fixture('Y', count=17)],
+                                   directory, dev_count=15, test_count=17)
+            self.assertEqual(len(report['records']), 32)
+            self.assertEqual(len({r['id'] for r in report['records']}), 32)
+            self.assertTrue(all(r['verdict'] is None for r in report['records']))
+            self.assertEqual(report['manifest']['split_counts'], {'dev': 15, 'test': 17})
+
     def test_deterministic_50_and_disjoint_company_groups(self):
         self.assertEqual(self.review, build_review(reversed(self.reports)))
         rows = self.review['records']

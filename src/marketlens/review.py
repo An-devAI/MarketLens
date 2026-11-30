@@ -260,7 +260,7 @@ def question_scaffold(review):
     return rows
 
 
-def export_review(reports, output):
+def export_review(reports, output, *, dev_count=20, test_count=30):
     """Write a private immutable sample, frozen report copies, and unlabeled questions.
 
     reports: iterable of report.json paths, report directories, or ReportBundle.
@@ -268,7 +268,7 @@ def export_review(reports, output):
     be overwritten. Returns the review dictionary for CLI/UI use.
     """
     bundles = [_read_report(value) for value in reports]
-    review = build_review(bundles)
+    review = build_review(bundles, dev_count=dev_count, test_count=test_count)
     target = Path(output)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     if any(target.iterdir()):
