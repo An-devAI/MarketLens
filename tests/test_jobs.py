@@ -162,3 +162,30 @@ def test_kaggle_cli_error_output_is_explicit_rejection():
     runner = KaggleRunner(KaggleConfig('owner/kernel', 'owner/runtime'), command=command)
     with pytest.raises(SubmissionRejected, match='Maximum batch GPU'):
         runner.submit({'runtime': {'kernel_dir': '/tmp/runtime'}})
+
+
+def test_resynthesis_stages_frozen_report_and_parent_digest(tmp_path):
+    from marketlens.audit import report_digest
+    from marketlens.models import ReportBundle
+
+    wheel = tmp_path / 'marketlens.whl'
+    wheel.write_bytes(b'fixed report runtime')
+    parent = ReportBundle(request=request(), claims=[], evidence=[], warnings=[],
+                          manifest={}, status='partial')
+    source = tmp_path / 'parent.json'
+    source.write_text(parent.model_dump_json())
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    job = store.enqueue(request(), wheel_path=wheel)
+    runner = KaggleRunner(KaggleConfig('owner/kernel', 'owner/runtime', input_report_path=str(source)),
+                          command=lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout='ready'))
+    runtime = runner.prepare(job, tmp_path / 'staging')
+    staged = tmp_path / 'staging' / 'runtime'
+    identity = json.loads((staged / 'job.json').read_text())
+    assert identity['parent_report_sha256'] == report_digest(parent)
+    assert (staged / 'input_report.json').read_bytes() == source.read_bytes()
+    assert not (staged / 'sources.json').exists()
+    assert runtime['collection_mode'] == 'resynthesis'
+    notebook = json.loads((tmp_path / 'staging' / 'kernel' / 'run.ipynb').read_text())
+    for cell in notebook['cells']:
+        if cell['cell_type'] == 'code':
+            compile(''.join(cell['source']), 'run.ipynb', 'exec')

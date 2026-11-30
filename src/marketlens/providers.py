@@ -135,7 +135,7 @@ class QwenModel:
             raise RuntimeError("Live research requires CUDA; use demo mode for CPU replay")
         self.tokenizer = AutoTokenizer.from_pretrained(name, token=False, revision=revision)
         self.model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.float16, token=False,
-                                                            revision=revision).to("cuda")
+                                                            revision=revision, attn_implementation="sdpa").to("cuda")
         self.model_revision = getattr(self.model.config, "_commit_hash", None)
         self.input_tokens = 0
         self.output_tokens = 0
@@ -151,10 +151,10 @@ class QwenModel:
                                                         add_generation_prompt=True)
             encoded = self.tokenizer(prompt, return_tensors="pt").to("cuda")
             size = encoded.input_ids.shape[-1]
-            if size > 6656:
+            if size > getattr(schema, "context_tokens", 6656):
                 raise ValueError("Prompt exceeds 8K context budget")
             with torch.inference_mode():
-                output = self.model.generate(**encoded, max_new_tokens=1536, do_sample=False)
+                output = self.model.generate(**encoded, max_new_tokens=getattr(schema, "generation_tokens", 1536), do_sample=False)
             self.input_tokens += size
             self.output_tokens += output.shape[-1] - size
             text = self.tokenizer.decode(output[0, size:], skip_special_tokens=True)

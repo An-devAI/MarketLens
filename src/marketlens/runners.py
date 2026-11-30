@@ -64,6 +64,7 @@ class KaggleConfig:
     dataset: str
     executable: str = 'kaggle'
     snapshot_path: str | None = None
+    input_report_path: str | None = None
 
     def __post_init__(self):
         identifier(self.kernel)
@@ -80,7 +81,8 @@ class KaggleConfig:
                    os.environ.get('KAGGLE_DATASET') or
                    os.environ.get('MARKETLENS_KAGGLE_DATASET', ''),
                    os.environ.get('MARKETLENS_KAGGLE_CLI', 'kaggle'),
-                   os.environ.get('MARKETLENS_SOURCE_SNAPSHOT') or None)
+                   os.environ.get('MARKETLENS_SOURCE_SNAPSHOT') or None,
+                   os.environ.get('MARKETLENS_INPUT_REPORT') or None)
 
 
 class KaggleRunner:
@@ -115,10 +117,19 @@ class KaggleRunner:
             if SnapshotSearch(snapshot).request != ResearchRequest.model_validate(job['request']):
                 raise ValueError('Source snapshot does not match the job request')
             shutil.copyfile(snapshot, runtime / 'sources.json')
+        identity = artifact_binding(job)
+        if self.config.input_report_path:
+            from .audit import report_digest
+            report_path = Path(self.config.input_report_path)
+            original = ReportBundle.model_validate_json(report_path.read_text())
+            if original.request != ResearchRequest.model_validate(job['request']):
+                raise ValueError('Input report does not match the job request')
+            identity['parent_report_sha256'] = report_digest(original)
+            shutil.copyfile(report_path, runtime / 'input_report.json')
         shutil.copyfile(wheel, runtime / wheel.name)
         write_json(runtime / 'request.json', job['request'])
         write_json(runtime / 'settings.json', job['settings'])
-        write_json(runtime / 'job.json', artifact_binding(job))
+        write_json(runtime / 'job.json', identity)
         write_json(runtime / 'dataset-metadata.json', {
             'id': dataset_id, 'title': dataset_id.split('/')[1],
             'licenses': [{'name': 'other'}]})
@@ -138,9 +149,9 @@ class KaggleRunner:
             'is_private': True, 'enable_gpu': True, 'enable_internet': True,
             'dataset_sources': [dataset_id], 'competition_sources': [], 'kernel_sources': []})
         from .notebook import research_notebook
-        write_json(kernel / 'run.ipynb', research_notebook(artifact_binding(job)))
+        write_json(kernel / 'run.ipynb', research_notebook(identity))
         return {'kernel': self.config.kernel, 'dataset': dataset_id, 'kernel_dir': str(kernel),
-                'collection_mode': 'snapshot' if self.config.snapshot_path else 'live'}
+                'collection_mode': 'resynthesis' if self.config.input_report_path else 'snapshot' if self.config.snapshot_path else 'live'}
 
     def submit(self, job):
         try:

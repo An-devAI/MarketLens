@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import ClassVar, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -158,3 +158,17 @@ class SynthesisResult(BaseModel):
 
 
 ReportBundle.model_rebuild()
+
+
+class ComparisonDraft(BaseModel):
+    generation_tokens: ClassVar[int] = 384
+    context_tokens: ClassVar[int] = 4096
+    text: str = Field(default="", max_length=600)
+    claim_ids: list[str] = Field(default_factory=list, max_length=4)
+
+
+class ComparisonAssessment(BaseModel):
+    generation_tokens: ClassVar[int] = 192
+    context_tokens: ClassVar[int] = 4096
+    verdict: Literal["supported", "unsupported", "uncertain"]
+    reason: str = Field(min_length=1, max_length=600)

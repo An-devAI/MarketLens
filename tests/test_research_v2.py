@@ -10,16 +10,14 @@ import pytest
 from marketlens.demo import DemoModel, DemoSearch
 from marketlens.models import (
     AXES,
-    AssessmentBatch,
     Claim,
-    ClaimAssessment,
     Company,
+    ComparisonAssessment,
+    ComparisonDraft,
     PricingDetails,
     ReportBundle,
     ResearchRequest,
     Settings,
-    SynthesisPoint,
-    SynthesisResult,
 )
 from marketlens.pipeline import run_research
 from marketlens.report import render, report_summary
@@ -198,26 +196,22 @@ def synthesis_fixture():
     return claims, evidence
 
 
-@pytest.mark.parametrize("verdict", ["unsupported", "uncertain", "missing", "duplicate", "unexpected"])
+@pytest.mark.parametrize("verdict", ["unsupported", "uncertain", "missing", "malformed"])
 def test_unsupported_cross_company_synthesis_is_withheld(verdict):
     claims, evidence = synthesis_fixture()
-    ids = [c.id for c in claims if c.criterion == "product"]
     fabricated = "Notion automates deployment while Asana lacks deployment automation."
 
     def structured(instruction, payload, schema):
-        if schema is SynthesisResult:
-            return SynthesisResult(comparisons=[SynthesisPoint(kind="comparison", criterion="product",
-                                                               text=fabricated, claim_ids=ids)])
-        assert schema is AssessmentBatch
-        if verdict == "missing":
-            return AssessmentBatch(assessments=[])
-        assessment = ClaimAssessment(record=0, verdict=verdict if verdict in {"unsupported", "uncertain"} else "supported",
-                                     reason="The sources do not establish this difference")
-        if verdict == "duplicate":
-            return AssessmentBatch(assessments=[assessment, assessment])
-        if verdict == "unexpected":
-            assessment.record = 99
-        return AssessmentBatch(assessments=[assessment])
+        if schema is ComparisonDraft:
+            if payload['criterion'] != 'product':
+                return ComparisonDraft()
+            return ComparisonDraft(text=fabricated, claim_ids=['F1', 'F2'])
+        assert schema is ComparisonAssessment
+        if verdict == 'missing':
+            return {}
+        if verdict == 'malformed':
+            return [{'verdict': 'supported', 'reason': 'Wrong shape'}]
+        return ComparisonAssessment(verdict=verdict, reason='The sources do not establish this difference')
 
     result = synthesize(request(), claims, [], SimpleNamespace(structured=structured), evidence)
     assert fabricated not in " ".join(p.text for p in result.comparisons)
@@ -225,21 +219,23 @@ def test_unsupported_cross_company_synthesis_is_withheld(verdict):
     assert result.assessments
 
 
-def test_accepted_comparisons_are_reviewed_in_batches_of_at_most_two():
+def test_comparisons_are_generated_and_reviewed_one_criterion_at_a_time():
     claims, evidence = synthesis_fixture()
-    batch_sizes = []
+    generated, reviewed = [], []
 
     def structured(instruction, payload, schema):
-        if schema is SynthesisResult:
-            return SynthesisResult(comparisons=[SynthesisPoint(kind="comparison", criterion=axis,
-                text=f"Both companies provide {axis} fixture information.",
-                claim_ids=[c.id for c in claims if c.criterion == axis]) for axis in AXES])
-        batch_sizes.append(len(payload["records"]))
-        return AssessmentBatch(assessments=[ClaimAssessment(record=item["record"], verdict="supported",
-                                                           reason="Fixture review") for item in payload["records"]])
+        assert len(payload['facts']) <= 4
+        if schema is ComparisonDraft:
+            generated.append(payload['criterion'])
+            return ComparisonDraft(text=f"Both companies provide {payload['criterion']} fixture information.",
+                                   claim_ids=['F1', 'F2'])
+        assert schema is ComparisonAssessment
+        reviewed.append(payload['criterion'])
+        assert len(payload['contexts']) <= 4
+        return ComparisonAssessment(verdict='supported', reason='Fixture review')
 
     result = synthesize(request(), claims, [], SimpleNamespace(structured=structured), evidence)
-    assert batch_sizes == [2, 2, 1]
+    assert generated == reviewed == AXES
     assert all(p.kind == "comparison" for p in result.comparisons)
     assert all(set(p.claim_ids) <= {c.id for c in claims} for p in result.comparisons)
 
@@ -248,13 +244,27 @@ def test_invented_claim_ids_never_reach_synthesis_review():
     claims, evidence = synthesis_fixture()
 
     def structured(instruction, payload, schema):
-        assert schema is SynthesisResult
-        return SynthesisResult(comparisons=[SynthesisPoint(kind="comparison", criterion="product",
-                                 text="Unsupported superiority", claim_ids=[claims[0].id, "invented"])])
+        assert schema is ComparisonDraft
+        return ComparisonDraft(text='Unsupported superiority', claim_ids=['F1', 'invented'])
 
     result = synthesize(request(), claims, [], SimpleNamespace(structured=structured), evidence)
     assert all(p.kind == "evidence_summary" for p in result.comparisons)
     assert result.assessments[0]["verdict"] == "withheld"
+
+
+def test_failed_axis_does_not_abort_other_comparisons():
+    claims, evidence = synthesis_fixture()
+
+    def structured(instruction, payload, schema):
+        if schema is ComparisonDraft:
+            if payload['criterion'] == 'product':
+                raise RuntimeError('one failed criterion')
+            return ComparisonDraft(text='Both companies have documented offerings.', claim_ids=['F1','F2'])
+        return ComparisonAssessment(verdict='supported', reason='fixture')
+
+    result = synthesize(request(), claims, [], SimpleNamespace(structured=structured), evidence)
+    assert len([p for p in result.comparisons if p.kind == 'comparison']) == 4
+    assert any(p.criterion == 'product' and p.kind == 'evidence_summary' for p in result.comparisons)
 
 
 def test_search_budget_stays_bounded_even_for_provider_without_counter():

@@ -60,7 +60,9 @@ display(pd.DataFrame([c.model_dump() for c in request.companies]))
 print(request.brief, flush=True)
 '''), code('''
 search = None
-if (DATA / 'sources.json').exists():
+if (DATA / 'input_report.json').exists():
+    mode = 'resynthesis'
+elif (DATA / 'sources.json').exists():
     from marketlens.collection import SnapshotSearch
     search = SnapshotSearch(DATA / 'sources.json')
     assert search.request == request
@@ -77,7 +79,24 @@ def progress(event):
     elapsed = event.pop('elapsed_seconds')
     print(f'[{elapsed:7.1f}s] ' + ' | '.join(f'{k}={v}' for k, v in event.items()), flush=True)
 
-bundle = run_research(request, settings, OUT, search=search, on_event=progress)
+if mode == 'resynthesis':
+    from marketlens.audit import report_digest
+    from marketlens.models import ReportBundle
+    from marketlens.providers import QwenModel
+    from marketlens.synthesis import RESEARCH_VERSION, research_gaps, synthesize
+    original = ReportBundle.model_validate_json((DATA / 'input_report.json').read_text())
+    assert report_digest(original) == identity['parent_report_sha256']
+    assert original.request == request
+    model = QwenModel(settings.model, revision=settings.model_revision)
+    gaps = research_gaps(request, original.claims)
+    print('Synthesizing each criterion', flush=True)
+    result = synthesize(request, original.claims, gaps, model, original.evidence)
+    bundle = original.model_copy(update={'synthesis': result, 'gaps': gaps})
+    bundle.manifest = dict(original.manifest, synthesis_version=RESEARCH_VERSION,
+                           synthesis_input_tokens=model.input_tokens, synthesis_output_tokens=model.output_tokens)
+    OUT.mkdir(parents=True, exist_ok=True)
+else:
+    bundle = run_research(request, settings, OUT, search=search, on_event=progress)
 bundle.manifest.update(identity)
 bundle.manifest['collection_mode'] = mode
 runtime = {'gpu': torch.cuda.get_device_name(0), 'seconds': round(time.monotonic() - started, 1),
