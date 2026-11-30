@@ -91,11 +91,15 @@ def test_kaggle_stages_allowlist_only_and_live_secret(tmp_path):
     runtime = runner.prepare(job, out)
     assert {p.name for p in (out / 'runtime').iterdir()} == {
         'marketlens.whl', 'request.json', 'settings.json', 'job.json', 'dataset-metadata.json'}
-    script = (out / 'kernel' / 'run.py').read_text()
-    assert 'UserSecretsClient' in script and 'SnapshotSearch' not in script
-    compile(script, 'run.py', 'exec')
+    notebook = json.loads((out / 'kernel' / 'run.ipynb').read_text())
+    code_cells = [cell for cell in notebook['cells'] if cell['cell_type'] == 'code']
+    script = '\n'.join(''.join(cell['source']) for cell in code_cells)
+    assert 'UserSecretsClient' in script and 'on_event=progress' in script
+    for cell in code_cells:
+        compile(''.join(cell['source']), 'run.ipynb', 'exec')
     metadata = json.loads((out / 'kernel' / 'kernel-metadata.json').read_text())
     assert metadata['is_private'] is True
+    assert metadata['kernel_type'] == 'notebook'
     assert '--public' not in str(calls)
     job.update(runtime=runtime, kernel_version=7)
     assert runner.pinned(job) == 'owner/new-kernel/7'
@@ -131,3 +135,30 @@ def test_serve_demo_is_noninteractive_and_never_starts_worker(monkeypatch):
     assert '--server.headless' in calls[0]
     assert '127.0.0.1' in calls[0]
     assert Path(calls[0][4]).is_file()
+
+
+def test_explicit_gpu_quota_rejection_is_failed_not_ambiguous(tmp_path):
+    from marketlens.runners import SubmissionRejected
+
+    class Full(FixtureRunner):
+        def submit(self, job):
+            raise SubmissionRejected('Maximum batch GPU session count of 2 reached.')
+
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    store.enqueue(request(), runner='fixture')
+    result = Worker(store, Full()).tick()
+    assert result['state'] == 'failed'
+    assert 'Maximum batch GPU' in result['error']
+    assert store.active() is None
+
+
+def test_kaggle_cli_error_output_is_explicit_rejection():
+    from marketlens.runners import SubmissionRejected
+
+    def command(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0,
+            stdout='Kernel push error: Maximum batch GPU session count of 2 reached.', stderr='')
+
+    runner = KaggleRunner(KaggleConfig('owner/kernel', 'owner/runtime'), command=command)
+    with pytest.raises(SubmissionRejected, match='Maximum batch GPU'):
+        runner.submit({'runtime': {'kernel_dir': '/tmp/runtime'}})

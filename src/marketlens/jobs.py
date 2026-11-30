@@ -15,7 +15,7 @@ TERMINAL_STATES = ('succeeded', 'failed', 'cancelled')
 TRANSITIONS = {
     'queued': {'cancelled'},
     'preparing': {'submitting', 'failed'},
-    'submitting': {'running', 'ambiguous'},
+    'submitting': {'running', 'ambiguous', 'failed'},
     'ambiguous': {'running'},
     'running': {'succeeded', 'failed', 'timed_out'},
     'timed_out': {'running'},

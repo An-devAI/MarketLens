@@ -37,12 +37,18 @@ class ResearchState(TypedDict):
 
 
 def run_research(request, settings=None, output="outputs/latest", search=None, model=None,
-                 encoder=None, graph=True):
+                 encoder=None, graph=True, on_event=None):
     settings = settings or Settings()
     target = Path(output)
     target.mkdir(parents=True, exist_ok=True)
     cache = Cache(target / "cache.sqlite")
     start = time.monotonic()
+
+    def emit(stage, **details):
+        if on_event is not None:
+            on_event({'stage': stage, 'elapsed_seconds': round(time.monotonic() - start, 1), **details})
+
+    emit('loading')
     if search is None:
         from .providers import TavilySearch
         search = TavilySearch(cache, settings.max_searches)
@@ -75,6 +81,7 @@ def run_research(request, settings=None, output="outputs/latest", search=None, m
     if encoder is not None:
         encoder = CachedEncoder(encoder, cache if embedding_revision != "unknown" else None,
                                 settings.embedding + ":" + str(embedding_revision))
+    emit('ready', model_revision=model_revision, embedding_revision=embedding_revision)
     saved = checkpoint or {}
     evidence = [Evidence.model_validate(e) for e in saved.get("evidence", [])]
     claims = [Claim.model_validate(c) for c in saved.get("claims", [])]
@@ -105,6 +112,7 @@ def run_research(request, settings=None, output="outputs/latest", search=None, m
         nonlocal gaps
         gaps = research_gaps(request, claims)
         missing = [(g.company, g.criterion) for g in gaps]
+        emit('supervisor', round=state['round'], gaps=len(gaps))
         traces.append({"node": "supervisor", "round": state["round"],
                        "gaps": [g.model_dump() for g in gaps]})
         return {"missing": missing, "notes": [{"round": state["round"], "missing_count": len(gaps)}]}
@@ -113,6 +121,7 @@ def run_research(request, settings=None, output="outputs/latest", search=None, m
         nonlocal new_evidence, search_calls
         before = len(evidence)
         for company_name, axis in state["missing"]:
+            emit('research', company=company_name, criterion=axis, round=state['round'])
             company = next(c for c in request.companies if c.name == company_name)
             gap = next(g for g in gaps if (g.company, g.criterion) == (company_name, axis))
             base = build_search_query(company, axis)
@@ -255,12 +264,14 @@ def run_research(request, settings=None, output="outputs/latest", search=None, m
             assessments.extend(annotated)
             traces.append({"node": "reviewer", "company": company_name, "criterion": axis,
                            "assessments": annotated})
+            emit('review', company=company_name, criterion=axis, retained=len(accepted), chunks=len(passages))
             pending.pop(0)
             save(state["round"])
         return {}
 
     def synthesis_node(state):
         nonlocal synthesis
+        emit('synthesis')
         synthesis = synthesize(request, claims, gaps, model, evidence)
         traces.append({"node": "synthesis", "comparisons": len(synthesis.comparisons),
                        "assessments": synthesis.assessments})
@@ -331,6 +342,7 @@ def run_research(request, settings=None, output="outputs/latest", search=None, m
         if index.vectors is not None:
             import faiss
             faiss.write_index(index.vectors, str(target / "index.faiss"))
+        emit('complete', status=bundle.status, **report_summary(bundle))
         return bundle
     finally:
         cache.close()

@@ -21,6 +21,10 @@ TIMEOUT_SECONDS = 3600
 IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9_-]*\Z')
 
 
+class SubmissionRejected(RuntimeError):
+    """The backend explicitly rejected a push without creating a version."""
+
+
 class SubmissionUncertain(RuntimeError):
     """A kernel push may have been accepted; it must never be retried."""
 
@@ -54,44 +58,12 @@ def write_json(path, data):
     temp.replace(path)
 
 
-# No host environment, credentials, secret names, or account identifiers are embedded.
-KERNEL_SCRIPT = '''import hashlib, json, os, subprocess, sys
-from pathlib import Path
-os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN'] = '1'
-expected = EXPECTED_BINDING
-candidates = []
-for path in Path('/kaggle/input').rglob('job.json'):
-    if json.loads(path.read_text()) == expected:
-        candidates.append(path.parent)
-if len(candidates) != 1:
-    raise RuntimeError('Expected exactly one matching private runtime dataset')
-root = candidates[0]
-wheels = list(root.glob('*.whl'))
-if len(wheels) != 1 or hashlib.sha256(wheels[0].read_bytes()).hexdigest() != expected['wheel_sha256']:
-    raise RuntimeError('Wheel identity mismatch')
-subprocess.run([sys.executable, '-m', 'pip', 'install', str(wheels[0]) + '[research]'], check=True)
-from marketlens.models import ResearchRequest, Settings
-from marketlens.pipeline import run_research
-from marketlens.report import render
-request = ResearchRequest.model_validate_json((root / 'request.json').read_text())
-canonical = json.dumps(request.model_dump(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
-if hashlib.sha256(canonical.encode()).hexdigest() != expected['request_sha256']:
-    raise RuntimeError('Request identity mismatch')
-settings = Settings.model_validate_json((root / 'settings.json').read_text())
-from kaggle_secrets import UserSecretsClient
-os.environ['TAVILY_API_KEY'] = UserSecretsClient().get_secret('TAVILY_API_KEY')
-bundle = run_research(request, settings, '/kaggle/working/result')
-bundle.manifest.update(expected)
-Path('/kaggle/working/report.json').write_text(bundle.model_dump_json(), encoding='utf-8')
-Path('/kaggle/working/report.md').write_text(render(bundle), encoding='utf-8')
-'''
-
-
 @dataclass(frozen=True)
 class KaggleConfig:
     kernel: str
     dataset: str
     executable: str = 'kaggle'
+    snapshot_path: str | None = None
 
     def __post_init__(self):
         identifier(self.kernel)
@@ -107,7 +79,8 @@ class KaggleConfig:
                    os.environ.get('MARKETLENS_KAGGLE_KERNEL', ''),
                    os.environ.get('KAGGLE_DATASET') or
                    os.environ.get('MARKETLENS_KAGGLE_DATASET', ''),
-                   os.environ.get('MARKETLENS_KAGGLE_CLI', 'kaggle'))
+                   os.environ.get('MARKETLENS_KAGGLE_CLI', 'kaggle'),
+                   os.environ.get('MARKETLENS_SOURCE_SNAPSHOT') or None)
 
 
 class KaggleRunner:
@@ -136,6 +109,12 @@ class KaggleRunner:
         kernel = Path(output) / 'kernel'
         runtime.mkdir(parents=True, exist_ok=False)
         kernel.mkdir(parents=True, exist_ok=False)
+        if self.config.snapshot_path:
+            from .collection import SnapshotSearch
+            snapshot = Path(self.config.snapshot_path)
+            if SnapshotSearch(snapshot).request != ResearchRequest.model_validate(job['request']):
+                raise ValueError('Source snapshot does not match the job request')
+            shutil.copyfile(snapshot, runtime / 'sources.json')
         shutil.copyfile(wheel, runtime / wheel.name)
         write_json(runtime / 'request.json', job['request'])
         write_json(runtime / 'settings.json', job['settings'])
@@ -155,17 +134,20 @@ class KaggleRunner:
             self.sleep(POLL_SECONDS)
         write_json(kernel / 'kernel-metadata.json', {
             'id': self.config.kernel, 'title': self.config.kernel.split('/')[1],
-            'code_file': 'run.py', 'language': 'python', 'kernel_type': 'script',
+            'code_file': 'run.ipynb', 'language': 'python', 'kernel_type': 'notebook',
             'is_private': True, 'enable_gpu': True, 'enable_internet': True,
             'dataset_sources': [dataset_id], 'competition_sources': [], 'kernel_sources': []})
-        script = KERNEL_SCRIPT.replace('EXPECTED_BINDING', repr(artifact_binding(job)))
-        (kernel / 'run.py').write_text(script, encoding='utf-8')
-        return {'kernel': self.config.kernel, 'dataset': dataset_id, 'kernel_dir': str(kernel)}
+        from .notebook import research_notebook
+        write_json(kernel / 'run.ipynb', research_notebook(artifact_binding(job)))
+        return {'kernel': self.config.kernel, 'dataset': dataset_id, 'kernel_dir': str(kernel),
+                'collection_mode': 'snapshot' if self.config.snapshot_path else 'live'}
 
     def submit(self, job):
         try:
             output = self.cli('kernels', 'push', '-p', job['runtime']['kernel_dir'],
                               '--timeout', str(TIMEOUT_SECONDS))
+            if 'Kernel push error:' in output:
+                raise SubmissionRejected(output.split('Kernel push error:', 1)[1].strip()[:500])
             match = re.search(r'Kernel version (\d+) successfully pushed', output)
             if not match or int(match[1]) < 1:
                 raise SubmissionUncertain('Push returned no unambiguous version number')

@@ -15,7 +15,14 @@ from pathlib import Path
 from .jobs import JobStore
 from .models import ReportBundle
 from .report import render
-from .runners import POLL_SECONDS, TIMEOUT_SECONDS, make_runner, validate_report, write_json
+from .runners import (
+    POLL_SECONDS,
+    TIMEOUT_SECONDS,
+    SubmissionRejected,
+    make_runner,
+    validate_report,
+    write_json,
+)
 
 
 def outputs_root():
@@ -77,6 +84,8 @@ class Worker:
                 version = self.runner.submit(job)
                 if not isinstance(version, int) or isinstance(version, bool) or version < 1:
                     raise ValueError('Missing exact kernel version')
+            except SubmissionRejected as exc:
+                return self.store.transition(job['id'], 'submitting', 'failed', error=str(exc))
             except Exception as exc:
                 return self.store.transition(job['id'], 'submitting', 'ambiguous',
                                              error=f'Push outcome unknown: {type(exc).__name__}')

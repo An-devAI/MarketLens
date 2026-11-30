@@ -4,7 +4,7 @@ Evidence-linked company research and comparison. Enter 2–3 companies and a bri
 
 ## Demo
 
-[Sample comparison](examples/reports/saas-sample.md) · [Walkthrough](docs/demo/walkthrough.mp4) · [Captions](docs/demo/walkthrough.srt)
+[Open public demo](https://marketlens-evidence-demo.steelymarmot2.chatgpt.site) · [Sample comparison](examples/reports/saas-sample.md) · [Walkthrough](docs/demo/walkthrough.mp4) · [Captions](docs/demo/walkthrough.srt)
 
 ![MarketLens comparison viewer](docs/demo/comparison.png)
 
@@ -116,4 +116,8 @@ The live runtime uses Qwen3-4B, multilingual E5 embeddings, FAISS and SQLite cac
 
 ## Public deployment
 
-Deploy `streamlit_app.py` with Python 3.11+ and `requirements.txt` on Streamlit Community Cloud. Default startup is the read-only demo; do not configure local mode or Kaggle credentials there. The current saved sample is curated and still awaits human review. Live GPU verification of v2, a new continuous walkthrough, and a public deployment URL are pending.
+Deploy `streamlit_app.py` with Python 3.11+ and `requirements.txt` on Streamlit Community Cloud. Default startup is the read-only demo; do not configure local mode or Kaggle credentials there. The current saved sample is curated and still awaits human review. A read-only static viewer is deployed at the demo link above; the full local application remains Streamlit. Human semantic review is pending. Build the static viewer with `python scripts/build_public_demo.py`.
+
+## Kaggle notebooks
+
+[Notebook A](notebooks/research_a.ipynb) and [Notebook B](notebooks/research_b.ipynb) show GPU, inputs, per-stage progress, results and downloads. Run them as private background sessions through `kaggle kernels push`. The worker emits the same notebook with an exact job binding. Set `MARKETLENS_SOURCE_SNAPSHOT` to a matching locally collected snapshot for credential-free remote inference; omit it for live research through Kaggle Secrets. Account-specific metadata stays outside Git.

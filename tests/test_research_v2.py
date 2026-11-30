@@ -298,3 +298,16 @@ def test_embedding_cache_survives_encoder_restart_and_separates_revisions(tmp_pa
     CachedEncoder(encoder, db, 'revision-b').encode(['passage: one'])
     assert encoder.calls == 2
     db.close()
+
+
+def test_progress_events_show_each_stage_without_source_content(tmp_path):
+    events = []
+    bundle = run_research(request(), Settings(retrieval='bm25', rounds=0), tmp_path,
+                          DemoSearch(), DemoModel(), on_event=events.append)
+    stages = [item['stage'] for item in events]
+    assert stages[0] == 'loading'
+    assert stages[-1] == 'complete'
+    assert {'ready', 'research', 'review', 'synthesis', 'supervisor'} <= set(stages)
+    assert sum(stage == 'research' for stage in stages) == 10
+    assert events[-1]['status'] == bundle.status
+    assert all('text' not in event and 'quote' not in event for event in events)
