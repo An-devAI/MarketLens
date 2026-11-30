@@ -32,6 +32,7 @@ def serve(mode='public', runner='kaggle'):
                              stdout=log, stderr=log, start_new_session=True)
     subprocess.run([sys.executable, '-m', 'streamlit', 'run',
                     str(Path(__file__).with_name('app_entry.py')), '--server.address', '127.0.0.1',
+                    '--server.headless', 'true', '--browser.gatherUsageStats', 'false',
                     '--', '--mode', mode, '--runner', runner], check=True)
 
 

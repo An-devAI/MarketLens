@@ -119,3 +119,15 @@ def test_public_app_read_only_and_local_form_to_report(tmp_path, monkeypatch):
     next(b for b in app.button if b.label == 'Refresh jobs').click().run()
     assert not app.exception
     assert len(app.tabs) >= 3
+
+
+def test_serve_demo_is_noninteractive_and_never_starts_worker(monkeypatch):
+    from marketlens.web import serve
+
+    calls = []
+    monkeypatch.setattr(subprocess, 'run', lambda args, **kwargs: calls.append(args))
+    monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('Demo started worker'))
+    serve('demo')
+    assert '--server.headless' in calls[0]
+    assert '127.0.0.1' in calls[0]
+    assert Path(calls[0][4]).is_file()
