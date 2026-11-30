@@ -3,10 +3,27 @@ import json
 import os
 import socket
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .models import AssessmentBatch, ClaimBatch
+from .source_policy import source_document
+
+CACHE_SCHEMA_VERSION = 2
+CACHE_TTL = timedelta(hours=24)
+
+
+def fresh_cache(value):
+    """Unversioned, malformed, future-dated and expired entries are cache misses."""
+    if not isinstance(value, dict) or value.get("schema_version") != CACHE_SCHEMA_VERSION:
+        return False
+    try:
+        fetched = datetime.fromisoformat(value["fetched_at"])
+        age = datetime.now(timezone.utc) - fetched
+        return timedelta(0) <= age < CACHE_TTL
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
 
 
 def public_url(url):
@@ -20,7 +37,7 @@ def public_url(url):
 
 
 class TavilySearch:
-    def __init__(self, cache, limit=30):
+    def __init__(self, cache, limit=30, refresh_sources=False):
         from dotenv import load_dotenv
         from tavily import TavilyClient
 
@@ -32,12 +49,14 @@ class TavilySearch:
         self.cache = cache
         self.limit = limit
         self.calls = 0
+        self.refresh_sources = refresh_sources
 
     def search(self, query):
         key = "search:" + query
         cached = self.cache.get(key)
-        if cached is not None:
-            return cached
+        if (not getattr(self, "refresh_sources", False) and fresh_cache(cached)
+                and isinstance(cached.get("results"), list)):
+            return cached["results"]
         if self.calls >= self.limit:
             raise RuntimeError("Search budget exhausted")
         for attempt in range(3):
@@ -47,7 +66,9 @@ class TavilySearch:
             try:
                 results = self.client.search(query=query, search_depth="basic", max_results=5,
                                              include_raw_content=False)["results"]
-                self.cache.put(key, results)
+                self.cache.put(key, {"schema_version": CACHE_SCHEMA_VERSION,
+                                     "fetched_at": datetime.now(timezone.utc).isoformat(),
+                                     "results": results})
                 return results
             except Exception:
                 if attempt == 2:
@@ -55,12 +76,26 @@ class TavilySearch:
                 time.sleep(2**attempt)
 
     def fetch(self, url):
-        import httpx
-        import trafilatura
+        return self.fetch_document(url)["text"]
+
+    def fetch_metadata(self, url):
+        """Return cached provenance without changing its fetch time or doing I/O."""
         cached = self.cache.get("page:" + url)
+        if not fresh_cache(cached):
+            return None
+        try:
+            return source_document(cached, url)
+        except (TypeError, ValueError):
+            return None
+
+    def fetch_document(self, url):
+        cached = None if getattr(self, "refresh_sources", False) else self.fetch_metadata(url)
         if cached is not None:
             return cached
+        import httpx
+        import trafilatura
         current = url
+        redirect_chain = [url]
         with httpx.Client(timeout=20, follow_redirects=False) as client:
             for _ in range(5):
                 public_url(current)
@@ -68,6 +103,7 @@ class TavilySearch:
                     if response.is_redirect:
                         from urllib.parse import urljoin
                         current = urljoin(current, response.headers["location"])
+                        redirect_chain.append(current)
                         continue
                     response.raise_for_status()
                     raw = bytearray()
@@ -76,23 +112,30 @@ class TavilySearch:
                         if len(raw) > 2_000_000:
                             raise ValueError("Page exceeds size limit")
                     text = trafilatura.extract(raw.decode("utf-8", errors="replace"),
-                                               include_tables=True) or ""
+                                               include_tables=True, include_formatting=True) or ""
                     if not text.strip():
                         raise ValueError("No readable page content")
-                    self.cache.put("page:" + url, text)
-                    return text
+                    document = source_document({
+                        "text": text, "requested_url": url, "final_url": current,
+                        "redirect_chain": redirect_chain,
+                        "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    }, url)
+                    self.cache.put("page:" + url,
+                                   {"schema_version": CACHE_SCHEMA_VERSION, **document})
+                    return document
         raise ValueError("Too many redirects")
 
 
 class QwenModel:
-    def __init__(self, name):
+    def __init__(self, name, revision=None):
         os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
         if not torch.cuda.is_available():
             raise RuntimeError("Live research requires CUDA; use demo mode for CPU replay")
-        self.tokenizer = AutoTokenizer.from_pretrained(name, token=False)
-        self.model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.float16, token=False).to("cuda")
+        self.tokenizer = AutoTokenizer.from_pretrained(name, token=False, revision=revision)
+        self.model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.float16, token=False,
+                                                            revision=revision, attn_implementation="sdpa").to("cuda")
         self.model_revision = getattr(self.model.config, "_commit_hash", None)
         self.input_tokens = 0
         self.output_tokens = 0
@@ -108,10 +151,10 @@ class QwenModel:
                                                         add_generation_prompt=True)
             encoded = self.tokenizer(prompt, return_tensors="pt").to("cuda")
             size = encoded.input_ids.shape[-1]
-            if size > 6656:
+            if size > getattr(schema, "context_tokens", 6656):
                 raise ValueError("Prompt exceeds 8K context budget")
             with torch.inference_mode():
-                output = self.model.generate(**encoded, max_new_tokens=1536, do_sample=False)
+                output = self.model.generate(**encoded, max_new_tokens=getattr(schema, "generation_tokens", 1536), do_sample=False)
             self.input_tokens += size
             self.output_tokens += output.shape[-1] - size
             text = self.tokenizer.decode(output[0, size:], skip_special_tokens=True)

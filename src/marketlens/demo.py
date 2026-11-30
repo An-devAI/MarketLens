@@ -13,7 +13,8 @@ class DemoSearch:
 
     def fetch(self, url):
         name, axis = url.split("/")[-2:]
-        return f"SYNTHETIC FIXTURE: {name} {axis} example for pipeline testing. This is not a factual company claim."
+        extra = " Example plan costs USD 10 per seat per month, billed annually." if axis == "pricing" else ""
+        return f"SYNTHETIC FIXTURE: {name} {axis} example for pipeline testing.{extra} This is not a factual company claim."
 
 
 class DemoModel:

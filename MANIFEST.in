@@ -2,3 +2,4 @@ recursive-include examples *.json *.jsonl *.md
 recursive-include notebooks *.ipynb *.json
 recursive-include scripts *.py
 recursive-include docs/demo *.png *.mp4 *.srt
+recursive-include public-demo *.html
