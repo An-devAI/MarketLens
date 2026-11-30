@@ -10,3 +10,16 @@ outputs/
 *.egg-info/
 build/
 dist/
+
+# Local planning and working notes
+AGENTS.md
+INITIAL.md
+PRPs/
+INTRODUCTION.md
+docs/cv.md
+docs/development.md
+docs/validation.md
+docs/evaluation.md
+docs/experiments/
+notebooks/kernel-metadata.json
+notebooks/audit/
