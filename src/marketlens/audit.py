@@ -102,6 +102,13 @@ def audit_report(bundle, assessor):
                     assessment_output_tokens=getattr(assessor, 'output_tokens', 0))
     result = bundle.model_copy(update={'claims': claims, 'manifest': manifest,
         'status': 'complete' if len(covered) == len(bundle.request.companies) * len(AXES) else 'partial'})
+    if bundle.schema_version >= 2:
+        from .synthesis import research_gaps, synthesize
+        gaps = research_gaps(bundle.request, claims)
+        result = result.model_copy(update={
+            'gaps': gaps, 'status': 'partial' if gaps else 'complete',
+            'synthesis': synthesize(bundle.request, claims, gaps, assessor, bundle.evidence),
+        })
     result.manifest['reviewed_summary'] = report_summary(result)
     return result, sorted(decisions, key=lambda item: item['record'])
 

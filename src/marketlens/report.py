@@ -7,7 +7,10 @@ def report_summary(bundle):
     kinds = dict(Counter(claim.kind for claim in bundle.claims))
     retained = sum(claim.kind != 'unknown' for claim in bundle.claims)
     covered = {(claim.company, claim.criterion) for claim in bundle.claims if claim.kind != 'unknown'}
-    return {'records': len(bundle.claims), 'retained': retained,
+    from .synthesis import research_gaps
+    gaps = research_gaps(bundle.request, bundle.claims) if bundle.schema_version >= 2 else []
+    return {'complete_cells': len(bundle.request.companies) * len(AXES) - len(gaps) if bundle.schema_version >= 2 else len(covered),
+            'gap_count': len(gaps), 'records': len(bundle.claims), 'retained': retained,
             'unknown': len(bundle.claims) - retained, 'claim_kinds': kinds,
             'covered_cells': len(covered), 'total_cells': len(bundle.request.companies) * len(AXES)}
 
@@ -42,11 +45,35 @@ def render(bundle):
                          " " + " ".join(f"[{numbering[i]}]({sources[i].url})" for i in c.evidence_ids if i in numbering) for c in claims)
                          or "Insufficient evidence")
         lines.append("| " + axis + " | " + " | ".join(cells) + " |")
+    if bundle.synthesis:
+        accepted = {c.id: c for c in bundle.claims if c.id and c.kind == "fact"
+                    and verify(c, bundle.evidence)[1]}
+        lines.extend(["", "## Comparative synthesis", "", "Research brief: " + escape(bundle.request.brief), ""])
+        for point in bundle.synthesis.comparisons:
+            if not all(i in accepted for i in point.claim_ids):
+                continue  # An audit may have withheld a claim after synthesis was created.
+            citations = list(dict.fromkeys(eid for i in point.claim_ids for eid in accepted[i].evidence_ids))
+            label = "Reviewed comparison" if point.kind == "comparison" else "Evidence summary"
+            links = " ".join(f"[{numbering[i]}]({sources[i].url})" for i in citations if i in numbering)
+            lines.append(f"- **{point.criterion} — {label}:** {escape(point.text)} {links}")
+        lines.extend(["", *["- " + escape(item) for item in bundle.synthesis.limitations], ""])
+    if bundle.schema_version >= 2:
+        from .synthesis import research_gaps
+        gaps = research_gaps(bundle.request, bundle.claims)
+        lines.extend(["", "## Unresolved gaps", ""])
+        lines.extend([f"- {escape(g.company)} / {g.criterion}: {', '.join(g.missing)}" for g in gaps]
+                     or ["No unresolved criterion gaps under the stated coverage checks."])
     lines.extend(["", "## Evidence", ""])
     used = {i for c in bundle.claims for i in c.evidence_ids}
     for e in bundle.evidence:
         if e.id in used:
             lines.extend([f"### [{numbering[e.id]}] {e.title}",
-                          f"Source: {e.url} · Collected: {e.fetched_at}", "", "> " + e.text.replace("\n", "\n> "), ""])
+                          f"Source: {e.url} · Collected: {e.fetched_at or 'unknown (legacy source)'}", "", "> " + e.text.replace("\n", "\n> "), ""])
+    if bundle.assessments:
+        lines.extend(["## Model assessments", "", "Model-assisted assessment; independent human review pending.", ""])
+        for assessment in bundle.assessments:
+            lines.append("- " + escape(f"{assessment.get('company', '')} / {assessment.get('criterion', '')}: "
+                                      f"{assessment.get('verdict', '')} — {assessment.get('reason', '')}"))
+        lines.append("")
     lines.extend(["## Limitations", ""] + ["- " + x for x in bundle.warnings])
     return "\n".join(lines) + "\n"

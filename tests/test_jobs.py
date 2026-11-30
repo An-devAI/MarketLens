@@ -1,0 +1,121 @@
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from marketlens.jobs import JobStore
+from marketlens.models import ResearchRequest
+from marketlens.runners import FixtureRunner, KaggleConfig, KaggleRunner, validate_report
+from marketlens.worker import Worker
+
+
+def request():
+    return ResearchRequest.model_validate_json(Path('examples/request.json').read_text())
+
+
+def test_dedup_cancel_and_single_active(tmp_path):
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    first = store.enqueue(request(), runner='fixture', run_nonce='a')
+    assert store.enqueue(request(), runner='fixture', run_nonce='b')['id'] == first['id']
+    assert store.claim('fixture')['id'] == first['id']
+    assert store.claim('fixture') is None
+    with pytest.raises(ValueError):
+        store.cancel(first['id'])
+
+
+def test_restart_during_push_never_resubmits(tmp_path):
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    job = store.enqueue(request(), runner='fixture')
+    store.claim('fixture')
+    store.transition(job['id'], 'preparing', 'submitting')
+    worker = Worker(JobStore(store.path), FixtureRunner())
+    assert worker.tick()['state'] == 'ambiguous'
+    assert worker.tick()['state'] == 'ambiguous'
+
+
+def test_fixture_report_end_to_end_and_new_run(tmp_path):
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    job = store.enqueue(request(), runner='fixture', run_nonce='a')
+    assert Worker(store, FixtureRunner()).tick()['state'] == 'succeeded'
+    report = tmp_path / 'jobs' / job['id'] / 'report.json'
+    assert validate_report(report, job).schema_version == 2
+    data = json.loads(report.read_text())
+    data['manifest']['job_id'] = 'wrong'
+    report.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='job_id'):
+        validate_report(report, job)
+    second = store.enqueue(request(), runner='fixture', run_nonce='b')
+    assert second['id'] != job['id']
+    assert store.cancel(second['id'])['state'] == 'cancelled'
+
+
+def test_download_network_failure_retries_same_job(tmp_path):
+    class Flaky(FixtureRunner):
+        attempts = 0
+        submits = 0
+
+        def submit(self, job):
+            self.submits += 1
+            return 1
+
+        def download(self, job, output, **kwargs):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise subprocess.TimeoutExpired('download', 1)
+            return super().download(job, output, **kwargs)
+
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    store.enqueue(request(), runner='fixture')
+    runner = Flaky()
+    worker = Worker(store, runner)
+    assert worker.tick()['state'] == 'running'
+    assert Worker(JobStore(store.path), runner).tick()['state'] == 'succeeded'
+    assert runner.submits == 1
+
+
+def test_kaggle_stages_allowlist_only_and_live_secret(tmp_path):
+    wheel = tmp_path / 'marketlens.whl'
+    wheel.write_bytes(b'test wheel')
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    job = store.enqueue(request(), wheel_path=wheel)
+    calls = []
+
+    def command(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout='ready', stderr='')
+
+    runner = KaggleRunner(KaggleConfig('owner/new-kernel', 'owner/runtime'), command=command)
+    out = tmp_path / 'work'
+    runtime = runner.prepare(job, out)
+    assert {p.name for p in (out / 'runtime').iterdir()} == {
+        'marketlens.whl', 'request.json', 'settings.json', 'job.json', 'dataset-metadata.json'}
+    script = (out / 'kernel' / 'run.py').read_text()
+    assert 'UserSecretsClient' in script and 'SnapshotSearch' not in script
+    compile(script, 'run.py', 'exec')
+    metadata = json.loads((out / 'kernel' / 'kernel-metadata.json').read_text())
+    assert metadata['is_private'] is True
+    assert '--public' not in str(calls)
+    job.update(runtime=runtime, kernel_version=7)
+    assert runner.pinned(job) == 'owner/new-kernel/7'
+
+
+def test_public_app_read_only_and_local_form_to_report(tmp_path, monkeypatch):
+    monkeypatch.setenv('MARKETLENS_OUTPUTS', str(tmp_path))
+    public = AppTest.from_string('from marketlens.web import app\napp("demo")').run()
+    assert not public.exception
+    assert not (tmp_path / 'jobs.sqlite').exists()
+    app = AppTest.from_string('from marketlens.web import app\napp("local", "fixture")').run()
+    app.text_input[0].set_value('Notion')
+    app.text_input[1].set_value('https://www.notion.com')
+    app.text_input[2].set_value('Asana')
+    app.text_input[3].set_value('https://asana.com')
+    next(b for b in app.button if b.label == 'Queue research').click().run()
+    assert not app.exception
+    store = JobStore(tmp_path / 'jobs.sqlite')
+    assert len(store.list()) == 1
+    assert Worker(store, FixtureRunner()).tick()['state'] == 'succeeded'
+    next(b for b in app.button if b.label == 'Refresh jobs').click().run()
+    assert not app.exception
+    assert len(app.tabs) >= 3

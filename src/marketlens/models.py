@@ -3,7 +3,17 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-AXES = ["product", "pricing", "customers", "integrations", "positioning"]
+Criterion = Literal["product", "pricing", "customers", "integrations", "positioning"]
+
+AXES: list[Criterion] = ["product", "pricing", "customers", "integrations", "positioning"]
+CRITERION_REQUIREMENTS = {
+    "product": "A concrete capability or use case of the company offering",
+    "pricing": "A named plan, amount and currency, billing unit, and billing cadence; retain annual commitment conditions",
+    "customers": "An identified customer or explicitly stated target customer segment",
+    "integrations": "An identified supported external service or explicit API integration capability",
+    "positioning": "A company-specific stated value proposition, not generic buying advice",
+}
+
 RETRIEVAL_QUERIES = {
     "product": "product features capabilities use cases tools",
     "pricing": "pricing plans price monthly annually billed per seat USD currency",
@@ -57,12 +67,25 @@ class Evidence(BaseModel):
     url: str
     title: str
     text: str
-    fetched_at: str
+    fetched_at: str | None
     content_hash: str
     published_at: str | None = None
+    source_id: str | None = None
+    requested_url: str | None = None
+    redirect_chain: list[str] = Field(default_factory=list)
+
+
+class PricingDetails(BaseModel):
+    plan: str
+    amount: str
+    currency: str
+    unit: str
+    cadence: str
 
 
 class Claim(BaseModel):
+    id: str = ""
+    pricing: PricingDetails | None = None
     company: str
     criterion: Literal["product", "pricing", "customers", "integrations", "positioning"]
     text: str = Field(min_length=1)
@@ -84,13 +107,19 @@ class Settings(BaseModel):
     max_documents: int = Field(default=30, ge=1, le=30)
     rounds: int = Field(default=2, ge=0, le=2)
     semantic_review: bool = True
+    refresh_sources: bool = False
     retrieval: Literal["bm25", "dense", "hybrid"] = "hybrid"
     model: str = "Qwen/Qwen3-4B-Instruct-2507"
     embedding: str = "intfloat/multilingual-e5-small"
+    model_revision: str | None = None
+    embedding_revision: str | None = None
 
 
 class ReportBundle(BaseModel):
-    schema_version: int = 1
+    schema_version: Literal[1, 2] = 1
+    gaps: list["ResearchGap"] = Field(default_factory=list)
+    assessments: list[dict] = Field(default_factory=list)
+    synthesis: "SynthesisResult | None" = None
     request: ResearchRequest
     claims: list[Claim]
     evidence: list[Evidence]
@@ -107,3 +136,25 @@ class ClaimAssessment(BaseModel):
 
 class AssessmentBatch(BaseModel):
     assessments: list[ClaimAssessment] = Field(max_length=2)
+
+
+class ResearchGap(BaseModel):
+    company: str
+    criterion: Literal["product", "pricing", "customers", "integrations", "positioning"]
+    missing: list[str]
+
+
+class SynthesisPoint(BaseModel):
+    kind: Literal["comparison", "evidence_summary"] = "evidence_summary"
+    criterion: Literal["product", "pricing", "customers", "integrations", "positioning"]
+    text: str = ""
+    claim_ids: list[str] = Field(min_length=1, max_length=6)
+
+
+class SynthesisResult(BaseModel):
+    comparisons: list[SynthesisPoint] = Field(default_factory=list, max_length=5)
+    limitations: list[str] = Field(default_factory=list)
+    assessments: list[dict] = Field(default_factory=list)
+
+
+ReportBundle.model_rebuild()

@@ -1,7 +1,7 @@
 {"query": "product example", "company": "Notion", "relevant_ids": ["0b3ad5dd5b64a186"], "split": "dev"}
 {"query": "Notion product pipeline testing", "company": "Notion", "relevant_ids": ["0b3ad5dd5b64a186"], "split": "dev"}
-{"query": "pricing example", "company": "Notion", "relevant_ids": ["83dba1980608890c"], "split": "dev"}
-{"query": "Notion pricing pipeline testing", "company": "Notion", "relevant_ids": ["83dba1980608890c"], "split": "dev"}
+{"query": "pricing example", "company": "Notion", "relevant_ids": ["abfd954726099868"], "split": "dev"}
+{"query": "Notion pricing pipeline testing", "company": "Notion", "relevant_ids": ["abfd954726099868"], "split": "dev"}
 {"query": "customers example", "company": "Notion", "relevant_ids": ["b59c34d30ed98455"], "split": "dev"}
 {"query": "Notion customers pipeline testing", "company": "Notion", "relevant_ids": ["b59c34d30ed98455"], "split": "dev"}
 {"query": "integrations example", "company": "Notion", "relevant_ids": ["b63e77e1d69ebf10"], "split": "dev"}
@@ -10,8 +10,8 @@
 {"query": "Notion positioning pipeline testing", "company": "Notion", "relevant_ids": ["31ebeda72f506b20"], "split": "dev"}
 {"query": "product example", "company": "Asana", "relevant_ids": ["47b1d7c56f8c90a4"], "split": "test"}
 {"query": "Asana product pipeline testing", "company": "Asana", "relevant_ids": ["47b1d7c56f8c90a4"], "split": "test"}
-{"query": "pricing example", "company": "Asana", "relevant_ids": ["dbc0a79bdbc93d41"], "split": "test"}
-{"query": "Asana pricing pipeline testing", "company": "Asana", "relevant_ids": ["dbc0a79bdbc93d41"], "split": "test"}
+{"query": "pricing example", "company": "Asana", "relevant_ids": ["17afbd0d8fd295d4"], "split": "test"}
+{"query": "Asana pricing pipeline testing", "company": "Asana", "relevant_ids": ["17afbd0d8fd295d4"], "split": "test"}
 {"query": "customers example", "company": "Asana", "relevant_ids": ["f511da50ce9b45e7"], "split": "test"}
 {"query": "Asana customers pipeline testing", "company": "Asana", "relevant_ids": ["f511da50ce9b45e7"], "split": "test"}
 {"query": "integrations example", "company": "Asana", "relevant_ids": ["3ebf933bfb622ba6"], "split": "test"}
@@ -20,8 +20,8 @@
 {"query": "Asana positioning pipeline testing", "company": "Asana", "relevant_ids": ["99fab9b6035a1039"], "split": "test"}
 {"query": "product example", "company": "monday.com", "relevant_ids": ["7a565ef4e55b44a6"], "split": "test"}
 {"query": "monday.com product pipeline testing", "company": "monday.com", "relevant_ids": ["7a565ef4e55b44a6"], "split": "test"}
-{"query": "pricing example", "company": "monday.com", "relevant_ids": ["e431e7bc24d051c6"], "split": "test"}
-{"query": "monday.com pricing pipeline testing", "company": "monday.com", "relevant_ids": ["e431e7bc24d051c6"], "split": "test"}
+{"query": "pricing example", "company": "monday.com", "relevant_ids": ["777ffe7fa5d803b7"], "split": "test"}
+{"query": "monday.com pricing pipeline testing", "company": "monday.com", "relevant_ids": ["777ffe7fa5d803b7"], "split": "test"}
 {"query": "customers example", "company": "monday.com", "relevant_ids": ["7c9066d1c636bf68"], "split": "test"}
 {"query": "monday.com customers pipeline testing", "company": "monday.com", "relevant_ids": ["7c9066d1c636bf68"], "split": "test"}
 {"query": "integrations example", "company": "monday.com", "relevant_ids": ["54ec3cb8d1a3f76c"], "split": "test"}
